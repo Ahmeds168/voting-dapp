@@ -3,10 +3,13 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 import { Analytics } from '@vercel/analytics/react'
+import { applyNoTrackParam, skipIfNoTrack } from './noTrack.js'
+
+applyNoTrackParam()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <App />
-    <Analytics />
+    <Analytics beforeSend={skipIfNoTrack} />
   </StrictMode>,
 )
