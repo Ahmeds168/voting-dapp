@@ -23,4 +23,13 @@ module.exports = {
       chainId: 11155111,
     },
   },
+  // Contract verification on Etherscan (API V2: one key works on every chain).
+  // Put ETHERSCAN_API_KEY in .env, then:
+  //   npx hardhat verify --network sepolia <address>
+  etherscan: {
+    apiKey: process.env.ETHERSCAN_API_KEY || "",
+  },
+  sourcify: {
+    enabled: false,
+  },
 };
