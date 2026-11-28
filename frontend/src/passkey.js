@@ -236,6 +236,16 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
   // paymaster asks for more preVerificationGas (Sepolia's EIP-8037 state gas
   // for a wallet's first, deploying vote), prepare again with that amount.
   const sender = createBundlerClient({ client: client(), transport: http(BUNDLER_URL) });
+  // Under Sepolia's EIP-8037 pricing, new storage costs ~108k gas per slot, so
+  // creating the wallet (first vote) needs far more verification gas than
+  // bundlers estimate (Pimlico reported "AA13 initCode failed or OOG"). The
+  // vote itself also writes new slots. Unused gas isn't charged, and these are
+  // set before the paymaster signs.
+  const deployed = ((await client().getCode({ address: account.address })) || "0x") !== "0x";
+  const limits = {
+    ...(deployed ? {} : { verificationGasLimit: 2_500_000n }),
+    callGasLimit: 700_000n,
+  };
   let preVerificationGas;
   let hash;
   for (let attempt = 0; ; attempt++) {
@@ -243,6 +253,7 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
       onStatus?.(attempt === 0 ? "Preparing your vote…" : "Adjusting the gas and preparing again…");
       const prepared = await bundler.prepareUserOperation({
         calls: [call],
+        ...limits,
         ...(preVerificationGas ? { preVerificationGas } : {}),
       });
       onStatus?.(attempt === 0 ? "Touch the fingerprint sensor to sign your vote…" : "Touch the sensor once more…");
@@ -293,6 +304,7 @@ export function passkeyErrorMessage(err) {
   if (/NotEligible/.test(msg)) return "This voting address isn't on the poll's voter list.";
   if (/AlreadyVoted|already voted/i.test(msg)) return "This voting address has already voted.";
   if (/VotingEnded|Voting has ended/.test(msg)) return "Voting has closed.";
+  if (/AA13|AA40|AA41|AA51|OOG|out of gas/i.test(msg)) return `The vote ran out of gas on the network. Details: ${detail(err)}`;
   if (/preVerificationGas|gas limit|GasLimit/i.test(msg)) return `The vote's gas estimate was rejected. Please try again. Details: ${detail(err)}`;
   if (/sponsor|paymaster|policy/i.test(msg)) return `Free voting isn't available right now (the gas sponsor refused). Details: ${detail(err)}`;
   if (/Vote ID: 0x/.test(msg)) return err.message;
