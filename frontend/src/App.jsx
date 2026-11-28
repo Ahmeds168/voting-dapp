@@ -9,6 +9,8 @@ const FACTORY_ADDRESS = FACTORY_V2_ADDRESS || V1_FACTORY;
 import PollList from "./views/PollList";
 import CreatePoll from "./views/CreatePoll";
 import PollView from "./views/PollView";
+import MyAddress from "./views/MyAddress";
+import { usePasskey } from "./usePasskey";
 import "./App.css";
 
 // Tiny path router: / (list), /create, /poll/<address>
@@ -21,6 +23,7 @@ function upgradeLegacyHash() {
 function parsePath() {
   const parts = window.location.pathname.split("/").filter(Boolean);
   if (parts[0] === "create") return { name: "create" };
+  if (parts[0] === "my-address") return { name: "my-address" };
   if (parts[0] === "poll" && isAddress(parts[1] || "")) return { name: "poll", address: parts[1] };
   return { name: "list" };
 }
@@ -31,6 +34,7 @@ export default function App() {
     return parsePath();
   });
   const wallet = useWallet();
+  const passkey = usePasskey();
   const { account, wrongNetwork, error, connect, switchNetwork } = wallet;
 
   useEffect(() => {
@@ -53,6 +57,11 @@ export default function App() {
             <Link to="/create" aria-current={route.name === "create" ? "page" : undefined}>
               Create poll
             </Link>
+            {passkey.enabled && (
+              <Link to="/my-address" aria-current={route.name === "my-address" ? "page" : undefined}>
+                Voter card
+              </Link>
+            )}
           </nav>
           <div className="stub">
             {account ? (
@@ -63,7 +72,19 @@ export default function App() {
                   {wrongNetwork ? "Wrong network" : NETWORK_NAME}
                 </span>
               </>
-            ) : !wallet.hasWallet && isMobileBrowser() ? (
+            ) : passkey.address ? (
+              <Link className="stub-value mono stub-link" to="/my-address" title="Your fingerprint voting address">
+                🔑 {shortAddr(passkey.address)}
+              </Link>
+            ) : wallet.hasWallet ? (
+              <button className="btn-connect" onClick={connect}>
+                Connect Wallet
+              </button>
+            ) : passkey.enabled && passkey.supported ? (
+              <Link className="btn-connect" to="/my-address">
+                Get voter card
+              </Link>
+            ) : isMobileBrowser() ? (
               <a className="btn-connect" href={metamaskAppLink()}>
                 Open in MetaMask
               </a>
@@ -90,7 +111,8 @@ export default function App() {
 
         {route.name === "list" && <PollList />}
         {route.name === "create" && <CreatePoll wallet={wallet} />}
-        {route.name === "poll" && <PollView key={route.address} address={route.address} wallet={wallet} />}
+        {route.name === "poll" && <PollView key={route.address} address={route.address} wallet={wallet} passkey={passkey} />}
+        {route.name === "my-address" && <MyAddress passkey={passkey} />}
 
         <footer className="ballot-foot mono">
           {FACTORY_ADDRESS ? (
