@@ -8,7 +8,7 @@ export const FACTORY_ADDRESS = import.meta.env.VITE_FACTORY_ADDRESS || DEPLOYED_
 // scripts/deployFactoryV2.js). While empty, the site creates polls with the
 // original factory and the voter-list option is hidden.
 // A VITE_FACTORY_V2_ADDRESS env var, if present, overrides this default.
-const DEPLOYED_FACTORY_V2_ADDRESS = "";
+const DEPLOYED_FACTORY_V2_ADDRESS = "0xBAa38D076299fca3ECfD409FD65209764628Ee58";
 export const FACTORY_V2_ADDRESS = import.meta.env.VITE_FACTORY_V2_ADDRESS || DEPLOYED_FACTORY_V2_ADDRESS;
 
 // The original single-poll contract ("Best Language 2026"). Its voting window
