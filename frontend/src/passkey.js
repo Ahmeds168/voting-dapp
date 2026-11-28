@@ -120,6 +120,26 @@ export async function passkeyAddress(credential) {
 
 // ---- Voting ----
 
+async function bundlerRpc(method, params = []) {
+  const res = await fetch(BUNDLER_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  return res.json();
+}
+
+// Pimlico reports where a user operation is: not_found, not_submitted,
+// submitted, rejected, reverted, included, failed, queued.
+async function opStatus(hash) {
+  try {
+    const json = await bundlerRpc("pimlico_getUserOperationStatus", [hash]);
+    return json.result?.status || (json.error ? `error: ${json.error.message}` : "unknown");
+  } catch {
+    return "unknown";
+  }
+}
+
 async function gasPrice() {
   // Pimlico's bundler expects fees from pimlico_getUserOperationGasPrice.
   const res = await fetch(BUNDLER_URL, {
@@ -207,8 +227,28 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
       preVerificationGas = (BigInt(m[1]) * 125n) / 100n + 10_000n;
     }
   }
-  onStatus?.("Sending your vote to the blockchain…");
-  const receipt = await bundler.waitForUserOperationReceipt({ hash, timeout: 120_000 });
+  // Wait for inclusion, showing the bundler's status so a stuck vote is visible.
+  const started = Date.now();
+  let receipt = null;
+  let status = "submitted";
+  while (Date.now() - started < 150_000) {
+    const secs = Math.round((Date.now() - started) / 1000);
+    onStatus?.(`Sending your vote to the blockchain… (${secs}s, status: ${status})`);
+    try {
+      receipt = await bundler.getUserOperationReceipt({ hash });
+      if (receipt) break;
+    } catch {
+      /* not mined yet */
+    }
+    status = await opStatus(hash);
+    if (["rejected", "reverted", "failed"].includes(status)) {
+      throw new Error(`The vote was ${status} by the network. Vote ID: ${hash}`);
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  if (!receipt) {
+    throw new Error(`Your vote hasn't been included yet (status: ${status}). Vote ID: ${hash}`);
+  }
   if (!receipt.success) throw new Error("The vote didn't go through on-chain.");
   return receipt;
 }
@@ -224,6 +264,7 @@ export function passkeyErrorMessage(err) {
   if (/VotingEnded|Voting has ended/.test(msg)) return "Voting has closed.";
   if (/preVerificationGas|gas limit|GasLimit/i.test(msg)) return `The vote's gas estimate was rejected. Please try again. Details: ${detail(err)}`;
   if (/sponsor|paymaster|policy/i.test(msg)) return `Free voting isn't available right now (the gas sponsor refused). Details: ${detail(err)}`;
+  if (/Vote ID: 0x/.test(msg)) return err.message;
   if (/Failed to fetch|NetworkError|Load failed|HTTP request failed|timed out|TimeoutError/i.test(msg)) return "Couldn't reach the voting service. Check your internet connection and try again.";
   if (/not supported|PublicKeyCredential/i.test(msg)) return "This browser doesn't support passkeys. Try Chrome on Android or Safari on iPhone.";
   return `Something went wrong. Details: ${detail(err)}`;
