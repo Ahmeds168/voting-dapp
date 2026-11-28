@@ -81,6 +81,27 @@ npm run dev      # local preview at localhost:5173
 
 Then deploy to Vercel the same way as your other projects (push to GitHub → import in Vercel → add `VITE_CONTRACT_ADDRESS` as an environment variable in the Vercel dashboard → deploy).
 
+## Voter lists and fingerprint voting
+
+**Voter lists (PollFactoryV2).** A poll can be limited to a list of wallet addresses. The poll stores only the list's Merkle root; the full list is published in the factory's `VoterList` event so every voter's browser can rebuild the tree, check it matches the root and send a Merkle proof with the vote. Each listed address votes once.
+
+**Fingerprint voting (passkeys).** Voters can vote without MetaMask or ETH:
+
+- The phone creates a passkey (a P-256 key locked in its secure chip, unlocked by fingerprint, face or PIN).
+- The passkey owns a [Coinbase Smart Wallet](https://github.com/coinbase/smart-wallet) (ERC-4337). Its address is the voter's "voting address", shown on the **Voter card** page (`/my-address`) so members can send it to the poll organiser.
+- A vote is a user operation signed by the passkey; Pimlico's bundler submits it and Pimlico's paymaster pays the gas.
+- "I already have a voting passkey" recovers the passkey's public key from two signatures, so a synced passkey works on a new phone or browser.
+
+To switch it on, create a free [Pimlico](https://dashboard.pimlico.io) API key and set it in Vercel:
+
+```
+VITE_PIMLICO_API_KEY=pim_...
+# optional: limits created in the Pimlico dashboard
+VITE_PIMLICO_SPONSORSHIP_POLICY_ID=sp_...
+```
+
+The key is visible in the browser, so restrict it to your site's domain in the Pimlico dashboard. Passkeys are tied to the domain they were created on: a passkey made on a preview URL won't work on the production domain.
+
 ## How it works
 
 - One vote per wallet address (`hasVoted` mapping on-chain).

@@ -171,12 +171,15 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
 
 /** Turn passkey / bundler errors into plain sentences. */
 export function passkeyErrorMessage(err) {
-  const msg = `${err?.shortMessage || ""} ${err?.details || ""} ${err?.message || ""}`;
+  // viem nests the contract's custom error (e.g. NotEligible) inside the bundler error.
+  const errorName = err?.walk?.((e) => e?.data?.errorName)?.data?.errorName || "";
+  const msg = `${errorName} ${err?.shortMessage || ""} ${err?.details || ""} ${err?.message || ""}`;
   if (err?.name === "NotAllowedError" || /NotAllowedError|not allowed|cancel/i.test(msg)) return "The fingerprint request was cancelled.";
   if (/NotEligible/.test(msg)) return "This voting address isn't on the poll's voter list.";
   if (/AlreadyVoted|already voted/i.test(msg)) return "This voting address has already voted.";
   if (/VotingEnded|Voting has ended/.test(msg)) return "Voting has closed.";
   if (/sponsor|paymaster|policy/i.test(msg)) return "Free voting isn't available right now (the gas sponsor refused). Please try again later or use MetaMask.";
+  if (/Failed to fetch|NetworkError|Load failed|HTTP request failed|timed out|TimeoutError/i.test(msg)) return "Couldn't reach the voting service. Check your internet connection and try again.";
   if (/not supported|PublicKeyCredential/i.test(msg)) return "This browser doesn't support passkeys. Try Chrome on Android or Safari on iPhone.";
   return err?.shortMessage || err?.message || "Something went wrong.";
 }

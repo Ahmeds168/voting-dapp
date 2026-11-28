@@ -665,14 +665,21 @@ a.btn-connect:visited {
   background: rgba(255, 255, 255, 0.5);
   color: var(--ink);
 }
-a.stub-link {
+a.stub-link,
+a.stub-link:visited {
   text-decoration: none;
+  color: var(--ink);
 }
-.btn-alt {
+.link-btn.btn-alt {
   display: block;
   width: 100%;
-  margin-top: 10px;
+  margin: 10px 0 22px;
   text-align: center;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.btn-alt + .link-btn.peek {
+  margin-top: 0;
 }
 .voting-as {
   margin: 10px 0 0;

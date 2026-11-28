@@ -9,6 +9,9 @@ export default function PollView({ address, wallet, passkey }) {
   // Who is voting: a connected MetaMask wallet, otherwise this device's passkey wallet.
   const voter = account || passkey?.address || null;
   const fingerprintReady = Boolean(passkey?.enabled && passkey.supported);
+  // People with MetaMask installed see it first; fingerprint voting is one tap away.
+  const [preferFingerprint, setPreferFingerprint] = useState(false);
+  const showFingerprint = fingerprintReady && (!hasWallet || Boolean(passkey?.address) || preferFingerprint);
 
   const [poll, setPoll] = useState(null); // { title, candidates: [{ name, votes }] }
   const [creator, setCreator] = useState(null);
@@ -259,7 +262,7 @@ export default function PollView({ address, wallet, passkey }) {
               {pending ? "Casting…" : "Cast Vote"}
             </button>
           )
-        ) : fingerprintReady ? (
+        ) : showFingerprint ? (
           restricted && !passkey.address ? (
             <>
               <Link className="btn-cast btn-link" to="/my-address">
@@ -303,9 +306,16 @@ export default function PollView({ address, wallet, passkey }) {
             <p className="hint">Opens this poll inside the MetaMask app, where you can connect and vote.</p>
           </>
         ) : (
-          <button className="btn-cast" onClick={connect}>
-            {hasWallet ? "Connect wallet to vote" : "Wallet needed to vote"}
-          </button>
+          <>
+            <button className="btn-cast" onClick={connect}>
+              {hasWallet ? "Connect wallet to vote" : "Wallet needed to vote"}
+            </button>
+            {fingerprintReady && (
+              <button className="link-btn btn-alt" onClick={() => setPreferFingerprint(true)}>
+                Vote with fingerprint instead
+              </button>
+            )}
+          </>
         ))}
 
       {passkey?.error && !account && <p className="status status-error">{passkey.error}</p>}
