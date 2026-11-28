@@ -178,8 +178,19 @@ export function passkeyErrorMessage(err) {
   if (/NotEligible/.test(msg)) return "This voting address isn't on the poll's voter list.";
   if (/AlreadyVoted|already voted/i.test(msg)) return "This voting address has already voted.";
   if (/VotingEnded|Voting has ended/.test(msg)) return "Voting has closed.";
-  if (/sponsor|paymaster|policy/i.test(msg)) return "Free voting isn't available right now (the gas sponsor refused). Please try again later or use MetaMask.";
+  if (/sponsor|paymaster|policy/i.test(msg)) return `Free voting isn't available right now (the gas sponsor refused). Details: ${detail(err)}`;
   if (/Failed to fetch|NetworkError|Load failed|HTTP request failed|timed out|TimeoutError/i.test(msg)) return "Couldn't reach the voting service. Check your internet connection and try again.";
   if (/not supported|PublicKeyCredential/i.test(msg)) return "This browser doesn't support passkeys. Try Chrome on Android or Safari on iPhone.";
-  return err?.shortMessage || err?.message || "Something went wrong.";
+  return `Something went wrong. Details: ${detail(err)}`;
+}
+
+// The most specific message in viem's error chain, shortened, for the screen.
+function detail(err) {
+  let deepest = err;
+  err?.walk?.((e) => {
+    deepest = e;
+    return false;
+  });
+  const text = deepest?.details || deepest?.shortMessage || deepest?.message || err?.message || "unknown error";
+  return String(text).replace(/\s+/g, " ").slice(0, 220);
 }
