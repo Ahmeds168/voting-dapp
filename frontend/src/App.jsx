@@ -3,7 +3,9 @@ import { isAddress } from "ethers";
 import { useWallet } from "./useWallet";
 import { shortAddr } from "./lib";
 import Link from "./Link";
-import { FACTORY_ADDRESS, NETWORK_NAME, EXPLORER_URL } from "./contract-config";
+import { FACTORY_ADDRESS as V1_FACTORY, FACTORY_V2_ADDRESS, NETWORK_NAME, EXPLORER_URL } from "./contract-config";
+
+const FACTORY_ADDRESS = FACTORY_V2_ADDRESS || V1_FACTORY;
 import PollList from "./views/PollList";
 import CreatePoll from "./views/CreatePoll";
 import PollView from "./views/PollView";

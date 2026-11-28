@@ -477,6 +477,40 @@ body {
   border-color: var(--ink-soft);
   color: var(--ink);
 }
+.chip-active,
+.chip-button.chip-active:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+.chip-list {
+  border-color: var(--brass);
+  color: var(--brass);
+  background: transparent;
+  margin-left: 6px;
+}
+.voter-input {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.eligibility {
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.35);
+  color: var(--ink-soft);
+}
+.eligibility-yes {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.eligibility-no {
+  border-color: var(--seal);
+  color: var(--seal);
+}
 
 .section-title {
   margin: 28px 0 10px;
@@ -578,6 +612,11 @@ a.btn-secondary {
 .hint-left {
   text-align: left;
   color: var(--seal);
+}
+.hint-info {
+  text-align: left;
+  color: var(--ink-soft);
+  margin-top: 6px;
 }
 
 .link-btn.peek {

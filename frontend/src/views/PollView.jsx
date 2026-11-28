@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { NETWORK_NAME } from "../contract-config";
 import Link from "../Link";
-import { pollContract, shortAddr, formatCountdown, friendlyError } from "../lib";
+import { pollContract, pollV2Contract, pollVersion, loadVoterList, proofForVoter, shortAddr, formatCountdown, friendlyError } from "../lib";
 
 export default function PollView({ address, wallet }) {
   const { account, hasWallet, wrongNetwork, connect, switchNetwork, getSigner } = wallet;
@@ -17,6 +17,31 @@ export default function PollView({ address, wallet }) {
   const [status, setStatus] = useState({ kind: "idle", message: "" });
   const [copied, setCopied] = useState(false);
   const creatorFetched = useRef(false);
+  const [version, setVersion] = useState(null); // 1 or 2
+  const [voterList, setVoterList] = useState(null); // { voters, tree, matches } | { error }
+
+  // Work out once whether this is a V2 poll and, if it has a voter list, load it.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const v = await pollVersion(address);
+      if (cancelled) return;
+      setVersion(v);
+      if (v !== 2) return;
+      try {
+        if (!(await pollV2Contract(address).isRestricted())) return;
+        if (!cancelled) setVoterList({ loading: true });
+        const list = await loadVoterList(address);
+        if (!cancelled) setVoterList(list);
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) setVoterList({ error: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [address]);
 
   const load = useCallback(async () => {
     try {
@@ -61,7 +86,13 @@ export default function PollView({ address, wallet }) {
     try {
       setStatus({ kind: "pending", message: "Confirm the transaction in your wallet…" });
       const signer = await getSigner();
-      const tx = await pollContract(address, signer).vote(selected);
+      let tx;
+      if (version === 2) {
+        const proof = voterList?.tree ? proofForVoter(voterList.tree, account) || [] : [];
+        tx = await pollV2Contract(address, signer).vote(selected, proof);
+      } else {
+        tx = await pollContract(address, signer).vote(selected);
+      }
       setStatus({ kind: "pending", message: "Waiting for the transaction to be confirmed…" });
       await tx.wait();
       setStatus({ kind: "success", message: "Your vote is on-chain." });
@@ -100,7 +131,12 @@ export default function PollView({ address, wallet }) {
   const totalVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
   const showResults = hasVoted || !votingOpen || peek;
   const topVotes = Math.max(0, ...candidates.map((c) => c.votes));
-  const canPick = votingOpen && !hasVoted;
+  const restricted = Boolean(voterList);
+  const listReady = Boolean(voterList?.tree) && voterList.matches;
+  const onList = listReady && account ? proofForVoter(voterList.tree, account) !== null : null;
+  // Wait until we know the poll version; for voter-list polls only listed wallets may pick.
+  const canPick = votingOpen && !hasVoted && version !== null && (!restricted || (listReady && (onList || !account)));
+  const blockedByList = votingOpen && !hasVoted && restricted && account && listReady && !onList;
 
   return (
     <div className="ballot-body">
@@ -110,6 +146,25 @@ export default function PollView({ address, wallet }) {
         {timeLeft === null ? "Loading…" : formatCountdown(timeLeft)}
         {creator ? ` · by ${shortAddr(creator)}` : ""}
       </p>
+
+      {restricted && (
+        <p
+          className={`eligibility ${voterList.loading ? "" : voterList.error || voterList.matches === false || blockedByList ? "eligibility-no" : onList ? "eligibility-yes" : ""}`}
+          role="status"
+        >
+          {voterList.loading
+            ? "Loading the voter list…"
+            : voterList.error
+            ? "This poll has a voter list, but it couldn't be loaded. Please refresh and try again."
+            : !voterList.matches
+              ? "The published voter list doesn't match the one this poll enforces, so voting here isn't possible."
+              : !account
+                ? `Only the ${voterList.voters.length} wallet${voterList.voters.length === 1 ? "" : "s"} on the voter list can vote. Connect to check yours.`
+                : onList
+                  ? `✓ Your wallet is on the voter list (${voterList.voters.length} wallet${voterList.voters.length === 1 ? "" : "s"} can vote).`
+                  : `This wallet (${shortAddr(account)}) isn't on the voter list, so it can't vote. You can still see the results.`}
+        </p>
+      )}
 
       <ul className="candidate-list">
         {candidates.map((c, i) => (
@@ -157,7 +212,7 @@ export default function PollView({ address, wallet }) {
           </button>
         ))}
 
-      {canPick && !showResults && (
+      {(canPick || blockedByList) && !showResults && (
         <button className="link-btn peek" onClick={() => setPeek(true)}>
           View results without voting
         </button>

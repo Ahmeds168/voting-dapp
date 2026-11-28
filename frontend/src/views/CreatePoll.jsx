@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { FACTORY_ADDRESS, NETWORK_NAME } from "../contract-config";
-import { factoryContract, byteLength, friendlyError, navigate } from "../lib";
+import { useState, useMemo } from "react";
+import { ZeroHash } from "ethers";
+import { FACTORY_ADDRESS, FACTORY_V2_ADDRESS, NETWORK_NAME, MAX_VOTERS } from "../contract-config";
+import { factoryContract, factoryV2Contract, byteLength, friendlyError, navigate, parseVoterList, buildVoterTree } from "../lib";
 
-// These limits mirror the checks inside Poll.sol.
+// These limits mirror the checks inside Poll.sol / PollV2.sol.
 const MAX_TITLE_BYTES = 200;
 const MAX_OPTION_BYTES = 100;
 const MIN_OPTIONS = 2;
@@ -17,7 +18,7 @@ const PRESETS = [
   { label: "7 days", value: "7", unit: "days" },
 ];
 
-function validate(title, options, seconds) {
+function validate(title, options, seconds, restricted, voterInfo) {
   const cleanTitle = title.trim();
   if (!cleanTitle) return "Enter a question for your poll.";
   if (byteLength(cleanTitle) > MAX_TITLE_BYTES) return "That question is too long. Please shorten it.";
@@ -30,6 +31,11 @@ function validate(title, options, seconds) {
 
   if (!Number.isFinite(seconds) || seconds < MIN_SECONDS) return "Voting must stay open for at least 1 minute.";
   if (seconds > MAX_SECONDS) return "Voting can stay open for 365 days at most.";
+  if (restricted) {
+    if (voterInfo.invalid.length) return `${voterInfo.invalid.length} entr${voterInfo.invalid.length === 1 ? "y isn't a" : "ies aren't"} wallet address${voterInfo.invalid.length === 1 ? "" : "es"}: ${voterInfo.invalid.slice(0, 3).join(", ")}${voterInfo.invalid.length > 3 ? "…" : ""}`;
+    if (voterInfo.voters.length === 0) return "Add the wallet addresses that can vote.";
+    if (voterInfo.voters.length > MAX_VOTERS) return `A voter list can have at most ${MAX_VOTERS} wallets.`;
+  }
   return "";
 }
 
@@ -40,9 +46,13 @@ export default function CreatePoll({ wallet }) {
   const [durValue, setDurValue] = useState("3");
   const [durUnit, setDurUnit] = useState("days");
   const [status, setStatus] = useState({ kind: "idle", message: "" });
+  const [restricted, setRestricted] = useState(false);
+  const [voterText, setVoterText] = useState("");
 
+  const voterInfo = useMemo(() => parseVoterList(voterText), [voterText]);
   const seconds = Math.floor(Number(durValue) * UNIT_SECONDS[durUnit]);
-  const problem = validate(title, options, seconds);
+  const useV2 = Boolean(FACTORY_V2_ADDRESS);
+  const problem = validate(title, options, seconds, useV2 && restricted, voterInfo);
   const busy = status.kind === "pending";
 
   function setOption(i, value) {
@@ -55,9 +65,17 @@ export default function CreatePoll({ wallet }) {
     try {
       setStatus({ kind: "pending", message: "Confirm the transaction in your wallet…" });
       const signer = await getSigner();
-      const factory = factoryContract(signer);
       const cleanOptions = options.map((o) => o.trim()).filter(Boolean);
-      const tx = await factory.createPoll(title.trim(), cleanOptions, seconds);
+      let factory, tx;
+      if (useV2) {
+        factory = factoryV2Contract(signer);
+        const voters = restricted ? voterInfo.voters : [];
+        const root = restricted ? (await buildVoterTree(voters)).root : ZeroHash;
+        tx = await factory.createPoll(title.trim(), cleanOptions, seconds, root, voters);
+      } else {
+        factory = factoryContract(signer);
+        tx = await factory.createPoll(title.trim(), cleanOptions, seconds);
+      }
       setStatus({ kind: "pending", message: "Creating your poll on-chain. This can take a few seconds…" });
       const receipt = await tx.wait();
 
@@ -181,7 +199,56 @@ export default function CreatePoll({ wallet }) {
           </div>
         </div>
 
-        {problem && (title || options.some(Boolean)) && <p className="hint hint-left">{problem}</p>}
+        {useV2 && (
+          <div className="form-field">
+            <span className="form-label">Who can vote?</span>
+            <div className="preset-row" role="radiogroup" aria-label="Who can vote">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!restricted}
+                className={`chip chip-button ${!restricted ? "chip-active" : ""}`}
+                onClick={() => setRestricted(false)}
+                disabled={busy}
+              >
+                Any wallet
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={restricted}
+                className={`chip chip-button ${restricted ? "chip-active" : ""}`}
+                onClick={() => setRestricted(true)}
+                disabled={busy}
+              >
+                Only wallets I list
+              </button>
+            </div>
+            {restricted && (
+              <>
+                <textarea
+                  className="input voter-input mono"
+                  aria-label="Voter wallet addresses"
+                  rows={6}
+                  value={voterText}
+                  placeholder={"One wallet address per line, e.g.\n0x1234…abcd\n0x5678…ef01"}
+                  onChange={(e) => setVoterText(e.target.value)}
+                  disabled={busy}
+                />
+                <p className="hint hint-info">
+                  {voterInfo.voters.length} wallet{voterInfo.voters.length === 1 ? "" : "s"} can vote
+                  {voterInfo.duplicates > 0 ? ` · ${voterInfo.duplicates} duplicate${voterInfo.duplicates === 1 ? "" : "s"} removed` : ""}
+                  {account && voterInfo.voters.length > 0 && !voterInfo.voters.some((a) => a.toLowerCase() === account.toLowerCase())
+                    ? " · your own wallet isn't on the list"
+                    : ""}
+                  . Each listed wallet gets one vote. The list is published on-chain with the poll, so voters can check it.
+                </p>
+              </>
+            )}
+          </div>
+        )}
+
+        {problem && (title || options.some(Boolean) || (restricted && voterText)) && <p className="hint hint-left">{problem}</p>}
 
         {!account ? (
           <button type="button" className="btn-cast" onClick={connect}>
@@ -199,7 +266,8 @@ export default function CreatePoll({ wallet }) {
 
         {status.message && <p className={`status status-${status.kind}`}>{status.message}</p>}
         <p className="hint">
-          Creating a poll costs a small amount of {NETWORK_NAME} test ETH in gas. Voting is one vote per wallet address.
+          Creating a poll costs a small amount of {NETWORK_NAME} test ETH in gas.{" "}
+          {useV2 && restricted ? "Only the wallets you list can vote, once each." : "Voting is one vote per wallet address."}
         </p>
       </form>
     </div>

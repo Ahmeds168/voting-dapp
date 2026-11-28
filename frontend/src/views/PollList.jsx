@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { FACTORY_ADDRESS, LEGACY_POLL_ADDRESS } from "../contract-config";
+import { FACTORY_ADDRESS, FACTORY_V2_ADDRESS, LEGACY_POLL_ADDRESS } from "../contract-config";
 import Link from "../Link";
-import { factoryContract, pollContract, shortAddr, formatCountdown } from "../lib";
+import { factoryContract, factoryV2Contract, pollContract, shortAddr, formatCountdown } from "../lib";
 
 const PAGE_SIZE = 10;
 
@@ -25,7 +25,10 @@ function PollRow({ poll }) {
             {poll.createdAt ? ` · ${new Date(poll.createdAt * 1000).toLocaleDateString()}` : ""}
           </span>
         </span>
-        <StatusChip timeLeft={poll.timeLeft} />
+        <span>
+          <StatusChip timeLeft={poll.timeLeft} />
+          {poll.restricted && <span className="chip chip-list" title="Only wallets on the voter list can vote">Voter list</span>}
+        </span>
       </Link>
     </li>
   );
@@ -40,44 +43,80 @@ async function withStatus(poll) {
   }
 }
 
-export default function PollList() {
+function usePollPages(getFactory, enabled) {
   const [polls, setPolls] = useState([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(Boolean(FACTORY_ADDRESS));
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
+
+  const loadPage = useCallback(
+    async (offset) => {
+      setLoading(true);
+      try {
+        const factory = getFactory();
+        const [count, page] = await Promise.all([factory.pollCount(), factory.getPolls(offset, PAGE_SIZE)]);
+        const rows = await Promise.all(
+          page.map((p) =>
+            withStatus({
+              address: p.pollAddress,
+              creator: p.creator,
+              title: p.title,
+              createdAt: Number(p.createdAt),
+              restricted: Boolean(p.restricted),
+            })
+          )
+        );
+        setTotal(Number(count));
+        setPolls((prev) => (offset === 0 ? rows : [...prev, ...rows]));
+        setError("");
+      } catch (err) {
+        console.error(err);
+        setError("Couldn't load polls. Please try again in a moment.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [getFactory]
+  );
+
+  useEffect(() => {
+    if (enabled) loadPage(0);
+  }, [enabled, loadPage]);
+
+  return { polls, total, loading, error, loadPage };
+}
+
+function PollSection({ data, emptyText }) {
+  const { polls, total, loading, error, loadPage } = data;
+  return (
+    <>
+      {polls.length === 0 && !loading && !error && emptyText && <p className="empty">{emptyText}</p>}
+      <ul className="poll-list">
+        {polls.map((p) => (
+          <PollRow key={p.address} poll={p} />
+        ))}
+      </ul>
+      {error && <p className="status status-error">{error}</p>}
+      {loading && <p className="hint">Loading polls…</p>}
+      {!loading && polls.length < total && (
+        <button className="btn-secondary" onClick={() => loadPage(polls.length)}>
+          Show older polls
+        </button>
+      )}
+    </>
+  );
+}
+
+const getV1 = () => factoryContract();
+const getV2 = () => factoryV2Contract();
+
+export default function PollList() {
+  const v2 = usePollPages(getV2, Boolean(FACTORY_V2_ADDRESS));
+  const v1 = usePollPages(getV1, Boolean(FACTORY_ADDRESS));
   const [legacy, setLegacy] = useState(null);
 
-  const loadPage = useCallback(async (offset) => {
-    setLoading(true);
-    try {
-      const factory = factoryContract();
-      const [count, page] = await Promise.all([factory.pollCount(), factory.getPolls(offset, PAGE_SIZE)]);
-      const rows = await Promise.all(
-        page.map((p) =>
-          withStatus({
-            address: p.pollAddress,
-            creator: p.creator,
-            title: p.title,
-            createdAt: Number(p.createdAt),
-          })
-        )
-      );
-      setTotal(Number(count));
-      setPolls((prev) => (offset === 0 ? rows : [...prev, ...rows]));
-      setError("");
-    } catch (err) {
-      console.error(err);
-      setError("Couldn't load polls. Please try again in a moment.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    if (FACTORY_ADDRESS) loadPage(0);
-  }, [loadPage]);
-
-  useEffect(() => {
+    if (!LEGACY_POLL_ADDRESS) return;
     let cancelled = false;
     (async () => {
       try {
@@ -93,39 +132,30 @@ export default function PollList() {
     };
   }, []);
 
+  const hasV2 = Boolean(FACTORY_V2_ADDRESS);
+
   return (
     <div className="ballot-body">
       <p className="eyebrow">Open Ballots</p>
       <h1 className="title">All polls</h1>
       <p className="lede">
-        Anyone can start a poll and share its link. Every vote is recorded on the Sepolia test network.
+        Anyone can start a poll and share its link{hasV2 ? ", open to every wallet or limited to a voter list" : ""}. Every vote is recorded on the Sepolia test network.
       </p>
 
       <Link className="btn-cast btn-link" to="/create">
         Create a poll
       </Link>
 
-      {!FACTORY_ADDRESS && (
+      {!FACTORY_ADDRESS && !hasV2 && (
         <p className="hint">Poll creation isn&apos;t switched on yet — the factory contract hasn&apos;t been deployed.</p>
       )}
 
+      {hasV2 && <PollSection data={v2} emptyText="No polls yet. Be the first to create one." />}
+
       {FACTORY_ADDRESS && (
         <>
-          {polls.length === 0 && !loading && !error && (
-            <p className="empty">No polls yet. Be the first to create one.</p>
-          )}
-          <ul className="poll-list">
-            {polls.map((p) => (
-              <PollRow key={p.address} poll={p} />
-            ))}
-          </ul>
-          {error && <p className="status status-error">{error}</p>}
-          {loading && <p className="hint">Loading polls…</p>}
-          {!loading && polls.length < total && (
-            <button className="btn-secondary" onClick={() => loadPage(polls.length)}>
-              Show older polls
-            </button>
-          )}
+          {hasV2 && (v1.polls.length > 0 || v1.loading) && <p className="section-title">Earlier polls</p>}
+          <PollSection data={v1} emptyText={hasV2 ? "" : "No polls yet. Be the first to create one."} />
         </>
       )}
 
