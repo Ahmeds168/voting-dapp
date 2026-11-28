@@ -189,8 +189,24 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
       ? { to: pollAddress, abi: POLL_V2_ABI, functionName: "vote", args: [BigInt(candidateIndex), proof] }
       : { to: pollAddress, abi: POLL_ABI, functionName: "vote", args: [BigInt(candidateIndex)] };
 
-  onStatus?.("Touch the fingerprint sensor to sign your vote…");
-  const hash = await bundler.sendUserOperation({ calls: [call] });
+  // Newer Sepolia rules (e.g. EIP-8037 state-gas metering for the wallet's
+  // first, deploying vote) can need more preVerificationGas than the bundler
+  // estimates. The bundler says exactly how much ("required: N, got: M"), so
+  // retry once or twice with that amount plus a margin.
+  let preVerificationGas;
+  let hash;
+  for (let attempt = 0; ; attempt++) {
+    onStatus?.(attempt === 0 ? "Touch the fingerprint sensor to sign your vote…" : "Almost there: touch the sensor once more…");
+    try {
+      hash = await bundler.sendUserOperation({ calls: [call], ...(preVerificationGas ? { preVerificationGas } : {}) });
+      break;
+    } catch (err) {
+      const text = `${err?.details || ""} ${err?.shortMessage || ""} ${err?.message || ""}`;
+      const m = text.match(/preVerificationGas[\s\S]*?required:?\s*(\d+)/i);
+      if (!m || attempt >= 2) throw err;
+      preVerificationGas = (BigInt(m[1]) * 125n) / 100n + 10_000n;
+    }
+  }
   onStatus?.("Sending your vote to the blockchain…");
   const receipt = await bundler.waitForUserOperationReceipt({ hash, timeout: 120_000 });
   if (!receipt.success) throw new Error("The vote didn't go through on-chain.");
