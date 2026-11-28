@@ -136,15 +136,55 @@ export function byteLength(str) {
   return new TextEncoder().encode(str).length;
 }
 
+const errorIfaces = [new Interface(POLL_V2_ABI), factoryV2Iface];
+
+// Find the wallet's real error inside ethers' wrappers (e.g. MetaMask mobile
+// errors that ethers reports as "could not coalesce error").
+function innerError(err) {
+  const parts = [];
+  let data = null;
+  const seen = new Set();
+  const visit = (e, depth = 0) => {
+    if (!e || typeof e !== "object" || seen.has(e) || depth > 6) return;
+    seen.add(e);
+    for (const k of ["reason", "shortMessage", "message"]) if (typeof e[k] === "string") parts.push(e[k]);
+    if (typeof e.data === "string" && e.data.startsWith("0x") && e.data.length >= 10) data = data || e.data;
+    if (e.data && typeof e.data === "object") visit(e.data, depth + 1);
+    visit(e.error, depth + 1);
+    visit(e.info?.error, depth + 1);
+    visit(e.cause, depth + 1);
+  };
+  visit(err);
+  let errorName = err?.revert?.name || "";
+  if (!errorName && data) {
+    for (const iface of errorIfaces) {
+      try {
+        errorName = iface.parseError(data)?.name || "";
+        if (errorName) break;
+      } catch {
+        /* not one of ours */
+      }
+    }
+  }
+  return { text: parts.join(" | "), errorName };
+}
+
 export function friendlyError(err) {
-  if (err?.code === "ACTION_REJECTED" || err?.code === 4001) {
+  const { text, errorName } = innerError(err);
+  if (err?.code === "ACTION_REJECTED" || err?.code === 4001 || /user (rejected|denied)|User rejected/i.test(text)) {
     return "You cancelled the request in your wallet.";
   }
-  const msg = err?.revert?.name || err?.reason || err?.shortMessage || "";
-  if (/NotEligible/.test(msg)) return "This wallet isn't on the poll's voter list.";
-  if (/AlreadyVoted/.test(msg)) return "This wallet has already voted.";
-  if (/VotingEnded/.test(msg)) return "Voting has closed.";
-  return err?.reason || err?.shortMessage || "Transaction failed.";
+  const all = `${errorName} ${text}`;
+  if (/NotEligible/.test(all)) return "This wallet isn't on the poll's voter list.";
+  if (/AlreadyVoted|already voted/i.test(all)) return "This wallet has already voted.";
+  if (/VotingEnded|Voting has ended/.test(all)) return "Voting has closed.";
+  if (/insufficient funds/i.test(all)) return "Your wallet doesn't have enough Sepolia ETH for the gas fee.";
+  if (/Give a root and voters|Too many voters/.test(all)) return all.match(/Give a root and voters, or neither|Too many voters/)[0] + ".";
+  // Show the wallet's own words rather than ethers' generic wrapper.
+  const useful = text
+    .split(" | ")
+    .find((m) => m && !/could not coalesce|missing revert data|UNKNOWN_ERROR|Internal JSON-RPC error/i.test(m));
+  return useful ? `Transaction failed: ${useful.slice(0, 180)}` : "Transaction failed. Please try again.";
 }
 
 // ---- Mobile wallets ----
