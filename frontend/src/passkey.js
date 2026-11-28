@@ -13,7 +13,7 @@
 // This file is loaded on demand (dynamic import), so visitors who never use
 // passkeys don't download viem.
 
-import { createPublicClient, http, concat, sha256, toBytes, toHex } from "viem";
+import { createPublicClient, http, custom, concat, sha256, toBytes, toHex } from "viem";
 import { sepolia } from "viem/chains";
 import {
   createWebAuthnCredential,
@@ -135,6 +135,34 @@ async function gasPrice() {
   };
 }
 
+// Gas is estimated with a placeholder passkey signature, but a real one also
+// carries the site's origin inside clientDataJSON, so it's bigger (long
+// preview URLs make it much bigger). Pad the bundler's estimate before the
+// paymaster signs it, otherwise the bundler rejects the operation with
+// "preVerificationGas is not enough".
+function padGas(hex, pct, extra) {
+  const v = BigInt(hex);
+  return toHex((v * BigInt(100 + pct)) / 100n + BigInt(extra));
+}
+
+function bundlerTransport() {
+  const base = http(BUNDLER_URL)({ chain, retryCount: 1 });
+  return custom({
+    async request({ method, params }) {
+      const result = await base.request({ method, params });
+      if (method === "eth_estimateUserOperationGas" && result) {
+        return {
+          ...result,
+          preVerificationGas: padGas(result.preVerificationGas, 40, 15_000),
+          verificationGasLimit: padGas(result.verificationGasLimit, 30, 50_000),
+          ...(result.callGasLimit ? { callGasLimit: padGas(result.callGasLimit, 20, 10_000) } : {}),
+        };
+      }
+      return result;
+    },
+  });
+}
+
 /**
  * Cast a sponsored vote from the passkey's smart wallet.
  * @param {object} p
@@ -150,7 +178,7 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
   const bundler = createBundlerClient({
     account,
     client: client(),
-    transport: http(BUNDLER_URL),
+    transport: bundlerTransport(),
     paymaster: USE_PAYMASTER ? createPaymasterClient({ transport: http(BUNDLER_URL) }) : undefined,
     paymasterContext: USE_PAYMASTER && SPONSORSHIP_POLICY_ID ? { sponsorshipPolicyId: SPONSORSHIP_POLICY_ID } : undefined,
     userOperation: { estimateFeesPerGas: gasPrice },
@@ -178,6 +206,7 @@ export function passkeyErrorMessage(err) {
   if (/NotEligible/.test(msg)) return "This voting address isn't on the poll's voter list.";
   if (/AlreadyVoted|already voted/i.test(msg)) return "This voting address has already voted.";
   if (/VotingEnded|Voting has ended/.test(msg)) return "Voting has closed.";
+  if (/preVerificationGas|gas limit|GasLimit/i.test(msg)) return `The vote's gas estimate was rejected. Please try again. Details: ${detail(err)}`;
   if (/sponsor|paymaster|policy/i.test(msg)) return `Free voting isn't available right now (the gas sponsor refused). Details: ${detail(err)}`;
   if (/Failed to fetch|NetworkError|Load failed|HTTP request failed|timed out|TimeoutError/i.test(msg)) return "Couldn't reach the voting service. Check your internet connection and try again.";
   if (/not supported|PublicKeyCredential/i.test(msg)) return "This browser doesn't support passkeys. Try Chrome on Android or Safari on iPhone.";
