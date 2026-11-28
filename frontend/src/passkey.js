@@ -1,0 +1,182 @@
+// Passkey ("vote with fingerprint") support.
+//
+// How it works:
+//  - The phone creates a passkey: a P-256 key pair whose private half never
+//    leaves its secure chip and is unlocked with the fingerprint / face / PIN.
+//  - The passkey's public key owns a Coinbase Smart Wallet (an ERC-4337
+//    contract account). Its address is known before it is deployed, and it is
+//    deployed automatically with the voter's first vote.
+//  - A vote is a "user operation" signed by the passkey. Pimlico's bundler
+//    puts it on-chain and Pimlico's paymaster pays the gas, so voters need no
+//    wallet app and no ETH.
+//
+// This file is loaded on demand (dynamic import), so visitors who never use
+// passkeys don't download viem.
+
+import { createPublicClient, http, concat, sha256, toBytes, toHex } from "viem";
+import { sepolia } from "viem/chains";
+import {
+  createWebAuthnCredential,
+  toWebAuthnAccount,
+  toCoinbaseSmartAccount,
+  createBundlerClient,
+  createPaymasterClient,
+} from "viem/account-abstraction";
+import { P256, PublicKey, WebAuthnP256 } from "ox";
+import POLL_ABI from "./poll-abi.json";
+import POLL_V2_ABI from "./poll-v2-abi.json";
+import { PUBLIC_RPC_URL, EXPECTED_CHAIN_ID } from "./contract-config";
+import { BUNDLER_URL, SPONSORSHIP_POLICY_ID, USE_PAYMASTER } from "./passkey-config";
+
+const STORAGE_KEY = "voting-passkey-v1";
+const PASSKEY_NAME = "Onchain Voting";
+
+const chain = EXPECTED_CHAIN_ID === sepolia.id ? sepolia : { ...sepolia, id: EXPECTED_CHAIN_ID, name: "Local" };
+
+let publicClient;
+function client() {
+  if (!publicClient) publicClient = createPublicClient({ chain, transport: http(PUBLIC_RPC_URL) });
+  return publicClient;
+}
+
+// ---- Credential storage (public data only: id + public key) ----
+
+export function loadCredential() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    return c?.id && c?.publicKey ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCredential(c) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ id: c.id, publicKey: c.publicKey }));
+}
+
+export function forgetCredential() {
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+// ---- Create / restore ----
+
+/** Create a new passkey on this device (one fingerprint touch). */
+export async function createPasskey() {
+  const credential = await createWebAuthnCredential({ name: PASSKEY_NAME });
+  saveCredential(credential);
+  return { id: credential.id, publicKey: credential.publicKey };
+}
+
+// The browser never hands out a passkey's public key after creation. To use an
+// existing passkey on a new device (passkeys sync through Google Password
+// Manager / iCloud Keychain) we recover it from signatures: each P-256
+// signature fits exactly two possible public keys, so two signatures over
+// different challenges pin it down.
+function candidatesFrom({ metadata, signature }) {
+  const payload = sha256(
+    concat([metadata.authenticatorData, sha256(toBytes(metadata.clientDataJSON))])
+  );
+  const keys = [];
+  for (const yParity of [0, 1]) {
+    try {
+      keys.push(PublicKey.toHex(P256.recoverPublicKey({ payload, signature: { ...signature, yParity } }), { includePrefix: false }));
+    } catch {
+      /* not a valid point for this parity */
+    }
+  }
+  return keys;
+}
+
+function randomChallenge() {
+  return toHex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+/** Use a passkey that already exists (e.g. synced from another phone). Two touches. */
+export async function restorePasskey() {
+  const first = await WebAuthnP256.sign({ challenge: randomChallenge() });
+  const second = await WebAuthnP256.sign({ challenge: randomChallenge(), credentialId: first.raw.id });
+  const a = candidatesFrom(first);
+  const b = new Set(candidatesFrom(second));
+  const match = a.find((k) => b.has(k));
+  if (!match) throw new Error("Couldn't read that passkey. Please try again.");
+  const credential = { id: first.raw.id, publicKey: `0x${match.replace(/^0x/, "")}` };
+  saveCredential(credential);
+  return credential;
+}
+
+// ---- Smart wallet ----
+
+async function smartAccount(credential) {
+  const owner = toWebAuthnAccount({ credential: { id: credential.id, publicKey: credential.publicKey } });
+  return toCoinbaseSmartAccount({ client: client(), owners: [owner], version: "1.1" });
+}
+
+/** The voter's smart-wallet address for this passkey (works before deployment). */
+export async function passkeyAddress(credential) {
+  return (await smartAccount(credential)).address;
+}
+
+// ---- Voting ----
+
+async function gasPrice() {
+  // Pimlico's bundler expects fees from pimlico_getUserOperationGasPrice.
+  const res = await fetch(BUNDLER_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "pimlico_getUserOperationGasPrice", params: [] }),
+  });
+  const json = await res.json();
+  if (json.error || !json.result?.fast) throw new Error(json.error?.message || "Couldn't get a gas price");
+  return {
+    maxFeePerGas: BigInt(json.result.fast.maxFeePerGas),
+    maxPriorityFeePerGas: BigInt(json.result.fast.maxPriorityFeePerGas),
+  };
+}
+
+/**
+ * Cast a sponsored vote from the passkey's smart wallet.
+ * @param {object} p
+ * @param {string} p.pollAddress
+ * @param {number} p.version 1 or 2
+ * @param {number} p.candidateIndex
+ * @param {string[]} [p.proof] Merkle proof (V2 voter-list polls)
+ * @param {(msg: string) => void} [p.onStatus]
+ */
+export async function voteWithPasskey({ credential, pollAddress, version, candidateIndex, proof = [], onStatus }) {
+  if (!BUNDLER_URL) throw new Error("Fingerprint voting isn't set up on this site yet.");
+  const account = await smartAccount(credential);
+  const bundler = createBundlerClient({
+    account,
+    client: client(),
+    transport: http(BUNDLER_URL),
+    paymaster: USE_PAYMASTER ? createPaymasterClient({ transport: http(BUNDLER_URL) }) : undefined,
+    paymasterContext: USE_PAYMASTER && SPONSORSHIP_POLICY_ID ? { sponsorshipPolicyId: SPONSORSHIP_POLICY_ID } : undefined,
+    userOperation: { estimateFeesPerGas: gasPrice },
+  });
+
+  const call =
+    version === 2
+      ? { to: pollAddress, abi: POLL_V2_ABI, functionName: "vote", args: [BigInt(candidateIndex), proof] }
+      : { to: pollAddress, abi: POLL_ABI, functionName: "vote", args: [BigInt(candidateIndex)] };
+
+  onStatus?.("Touch the fingerprint sensor to sign your vote…");
+  const hash = await bundler.sendUserOperation({ calls: [call] });
+  onStatus?.("Sending your vote to the blockchain…");
+  const receipt = await bundler.waitForUserOperationReceipt({ hash, timeout: 120_000 });
+  if (!receipt.success) throw new Error("The vote didn't go through on-chain.");
+  return receipt;
+}
+
+/** Turn passkey / bundler errors into plain sentences. */
+export function passkeyErrorMessage(err) {
+  const msg = `${err?.shortMessage || ""} ${err?.details || ""} ${err?.message || ""}`;
+  if (err?.name === "NotAllowedError" || /NotAllowedError|not allowed|cancel/i.test(msg)) return "The fingerprint request was cancelled.";
+  if (/NotEligible/.test(msg)) return "This voting address isn't on the poll's voter list.";
+  if (/AlreadyVoted|already voted/i.test(msg)) return "This voting address has already voted.";
+  if (/VotingEnded|Voting has ended/.test(msg)) return "Voting has closed.";
+  if (/sponsor|paymaster|policy/i.test(msg)) return "Free voting isn't available right now (the gas sponsor refused). Please try again later or use MetaMask.";
+  if (/not supported|PublicKeyCredential/i.test(msg)) return "This browser doesn't support passkeys. Try Chrome on Android or Safari on iPhone.";
+  return err?.shortMessage || err?.message || "Something went wrong.";
+}

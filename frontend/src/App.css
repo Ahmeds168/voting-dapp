@@ -649,7 +649,34 @@ a.btn-secondary {
   }
 }
 
-a.btn-connect {
+a.btn-connect,
+a.btn-connect:visited {
   display: inline-block;
   text-decoration: none;
+}
+
+.address-card {
+  margin: 4px 0 12px;
+  padding: 14px;
+  font-size: 15px;
+  line-height: 1.5;
+  word-break: break-all;
+  border: 1px dashed var(--brass);
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--ink);
+}
+a.stub-link {
+  text-decoration: none;
+}
+.btn-alt {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  text-align: center;
+}
+.voting-as {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-align: center;
 }

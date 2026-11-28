@@ -1,10 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { NETWORK_NAME } from "../contract-config";
 import Link from "../Link";
+import { loadPasskeyModule } from "../passkey-config";
 import { isMobileBrowser, metamaskAppLink, pollContract, pollV2Contract, pollVersion, loadVoterList, proofForVoter, shortAddr, formatCountdown, friendlyError } from "../lib";
 
-export default function PollView({ address, wallet }) {
+export default function PollView({ address, wallet, passkey }) {
   const { account, hasWallet, wrongNetwork, connect, switchNetwork, getSigner } = wallet;
+  // Who is voting: a connected MetaMask wallet, otherwise this device's passkey wallet.
+  const voter = account || passkey?.address || null;
+  const fingerprintReady = Boolean(passkey?.enabled && passkey.supported);
 
   const [poll, setPoll] = useState(null); // { title, candidates: [{ name, votes }] }
   const [creator, setCreator] = useState(null);
@@ -64,12 +68,12 @@ export default function PollView({ address, wallet }) {
           /* the original single-poll contract has no creator() */
         }
       }
-      setHasVoted(account ? await c.hasVoted(account) : false);
+      setHasVoted(voter ? await c.hasVoted(voter) : false);
     } catch (err) {
       console.error(err);
       setLoadError("Couldn't load this poll. Check the link and try again.");
     }
-  }, [address, account]);
+  }, [address, voter]);
 
   useEffect(() => {
     load();
@@ -105,6 +109,46 @@ export default function PollView({ address, wallet }) {
     }
   }
 
+  async function castWithPasskey() {
+    if (selected === null) return;
+    try {
+      setStatus({ kind: "pending", message: passkey.credential ? "Preparing your vote…" : "Creating your voting passkey…" });
+      let cred = passkey.credential;
+      if (!cred) {
+        cred = await passkey.create();
+        if (!cred) {
+          setStatus({ kind: "idle", message: "" });
+          return;
+        }
+      }
+      const mod = await loadPasskeyModule();
+      const voterAddr = await mod.passkeyAddress(cred);
+      let proof = [];
+      if (version === 2 && voterList?.tree) {
+        proof = proofForVoter(voterList.tree, voterAddr);
+        if (proof === null) {
+          setStatus({ kind: "error", message: "Your voting address isn't on this poll's voter list. Send it to the organiser from your Voter card." });
+          return;
+        }
+      }
+      await mod.voteWithPasskey({
+        credential: cred,
+        pollAddress: address,
+        version,
+        candidateIndex: selected,
+        proof,
+        onStatus: (message) => setStatus({ kind: "pending", message }),
+      });
+      setStatus({ kind: "success", message: "Your vote is on-chain." });
+      setHasVoted(true);
+      await load();
+    } catch (err) {
+      console.error(err);
+      const mod = await loadPasskeyModule();
+      setStatus({ kind: "error", message: mod.passkeyErrorMessage(err) });
+    }
+  }
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -134,10 +178,11 @@ export default function PollView({ address, wallet }) {
   const topVotes = Math.max(0, ...candidates.map((c) => c.votes));
   const restricted = Boolean(voterList);
   const listReady = Boolean(voterList?.tree) && voterList.matches;
-  const onList = listReady && account ? proofForVoter(voterList.tree, account) !== null : null;
+  const onList = listReady && voter ? proofForVoter(voterList.tree, voter) !== null : null;
   // Wait until we know the poll version; for voter-list polls only listed wallets may pick.
-  const canPick = votingOpen && !hasVoted && version !== null && (!restricted || (listReady && (onList || !account)));
-  const blockedByList = votingOpen && !hasVoted && restricted && account && listReady && !onList;
+  const canPick = votingOpen && !hasVoted && version !== null && (!restricted || (listReady && (onList || !voter)));
+  const blockedByList = votingOpen && !hasVoted && restricted && voter && listReady && !onList;
+  const pending = status.kind === "pending";
 
   return (
     <div className="ballot-body">
@@ -164,11 +209,11 @@ export default function PollView({ address, wallet }) {
               </>
             : !voterList.matches
               ? "The published voter list doesn't match the one this poll enforces, so voting here isn't possible."
-              : !account
-                ? `Only the ${voterList.voters.length} wallet${voterList.voters.length === 1 ? "" : "s"} on the voter list can vote. Connect to check yours.`
+              : !voter
+                ? `Only the ${voterList.voters.length} address${voterList.voters.length === 1 ? "" : "es"} on the voter list can vote. ${fingerprintReady ? "Use your Voter card or connect a wallet to check yours." : "Connect to check yours."}`
                 : onList
-                  ? `✓ Your wallet is on the voter list (${voterList.voters.length} wallet${voterList.voters.length === 1 ? "" : "s"} can vote).`
-                  : `This wallet (${shortAddr(account)}) isn't on the voter list, so it can't vote. You can still see the results.`}
+                  ? `✓ ${account ? "Your wallet" : "Your voting address"} is on the voter list (${voterList.voters.length} can vote).`
+                  : `${account ? "This wallet" : "Your voting address"} (${shortAddr(voter)}) isn't on the voter list, so it can't vote. You can still see the results.`}
         </p>
       )}
 
@@ -204,26 +249,66 @@ export default function PollView({ address, wallet }) {
       </ul>
 
       {canPick &&
-        (!account && !hasWallet && isMobileBrowser() ? (
+        (account ? (
+          wrongNetwork ? (
+            <button className="btn-cast" onClick={switchNetwork}>
+              Switch to {NETWORK_NAME}
+            </button>
+          ) : (
+            <button className="btn-cast" disabled={selected === null || pending} onClick={castVote}>
+              {pending ? "Casting…" : "Cast Vote"}
+            </button>
+          )
+        ) : fingerprintReady ? (
+          restricted && !passkey.address ? (
+            <>
+              <Link className="btn-cast btn-link" to="/my-address">
+                Get my voting address
+              </Link>
+              <p className="hint">
+                This poll has a voter list. Create your fingerprint Voter card, then send its address to the organiser.
+              </p>
+              {hasWallet && (
+                <button className="link-btn btn-alt" onClick={connect}>
+                  Use MetaMask instead
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button className="btn-cast" disabled={selected === null || pending} onClick={castWithPasskey}>
+                {pending ? "Voting…" : "Vote with fingerprint"}
+              </button>
+              <p className="voting-as">
+                {passkey.address
+                  ? `Voting as 🔑 ${shortAddr(passkey.address)} · no wallet or fees needed`
+                  : "First time? Your phone will create a voting passkey. No wallet app or crypto needed."}
+              </p>
+              {hasWallet ? (
+                <button className="link-btn btn-alt" onClick={connect}>
+                  Use MetaMask instead
+                </button>
+              ) : isMobileBrowser() ? (
+                <a className="link-btn btn-alt" href={metamaskAppLink()}>
+                  Use the MetaMask app instead
+                </a>
+              ) : null}
+            </>
+          )
+        ) : !hasWallet && isMobileBrowser() ? (
           <>
             <a className="btn-cast btn-link" href={metamaskAppLink()}>
               Open in MetaMask app to vote
             </a>
             <p className="hint">Opens this poll inside the MetaMask app, where you can connect and vote.</p>
           </>
-        ) : !account ? (
+        ) : (
           <button className="btn-cast" onClick={connect}>
             {hasWallet ? "Connect wallet to vote" : "Wallet needed to vote"}
           </button>
-        ) : wrongNetwork ? (
-          <button className="btn-cast" onClick={switchNetwork}>
-            Switch to {NETWORK_NAME}
-          </button>
-        ) : (
-          <button className="btn-cast" disabled={selected === null || status.kind === "pending"} onClick={castVote}>
-            {status.kind === "pending" ? "Casting…" : "Cast Vote"}
-          </button>
         ))}
+
+      {passkey?.error && !account && <p className="status status-error">{passkey.error}</p>}
 
       {(canPick || blockedByList) && !showResults && (
         <button className="link-btn peek" onClick={() => setPeek(true)}>

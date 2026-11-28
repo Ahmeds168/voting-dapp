@@ -47,6 +47,18 @@ const write = (dir, html) => {
 };
 
 write(
+  "my-address/",
+  page({
+    path: "/my-address",
+    title: "Your Voting Address – On-Chain Ballot",
+    description: "Create a fingerprint passkey to vote in on-chain polls without a crypto wallet, and get the voting address to send to a poll organiser.",
+    noindex: true,
+    summary: `<h1>Your voting address</h1>
+      <p>Vote with your fingerprint instead of a crypto wallet. Your phone creates a passkey that only your fingerprint, face or PIN can unlock, and it gives you a voting address to send to poll organisers. This page needs JavaScript to work. <a href="/">See all polls</a>.</p>`,
+  })
+);
+
+write(
   "create/",
   page({
     path: "/create",
