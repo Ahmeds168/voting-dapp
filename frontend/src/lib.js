@@ -83,21 +83,36 @@ const factoryV2Iface = new Interface(FACTORY_V2_ABI);
 // Read a restricted poll's voter list from the factory's VoterList event in
 // the poll's creation block, rebuild the tree and check it matches the root
 // the poll enforces.
-export async function loadVoterList(pollAddress) {
+export async function loadVoterList(pollAddress, { attempts = 6 } = {}) {
   const poll = pollV2Contract(pollAddress);
   const [root, block] = await Promise.all([poll.eligibilityRoot(), poll.createdBlock()]);
   const topic = factoryV2Iface.getEvent("VoterList").topicHash;
-  const logs = await readProvider().getLogs({
+  const filter = {
     address: FACTORY_V2_ADDRESS,
     fromBlock: Number(block),
     toBlock: Number(block),
     topics: [topic, "0x" + pollAddress.toLowerCase().slice(2).padStart(64, "0")],
-  });
-  if (!logs.length) throw new Error("Voter list not found");
-  const parsed = factoryV2Iface.parseLog(logs[0]);
-  const voters = [...parsed.args.voters];
-  const tree = await buildVoterTree(voters);
-  return { voters, tree, root, matches: tree.root.toLowerCase() === root.toLowerCase() };
+  };
+  // Public RPCs are load-balanced: right after a poll is created, the node that
+  // answers may not have indexed that block's logs yet and returns nothing.
+  // Retry with a growing delay before giving up.
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const logs = await readProvider().getLogs(filter);
+      if (logs.length) {
+        const parsed = factoryV2Iface.parseLog(logs[0]);
+        const voters = [...parsed.args.voters];
+        const tree = await buildVoterTree(voters);
+        return { voters, tree, root, matches: tree.root.toLowerCase() === root.toLowerCase() };
+      }
+      lastErr = new Error("Voter list not found yet");
+    } catch (err) {
+      lastErr = err;
+    }
+    if (i < attempts - 1) await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+  }
+  throw lastErr;
 }
 
 export function shortAddr(addr) {

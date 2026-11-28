@@ -18,7 +18,8 @@ export default function PollView({ address, wallet }) {
   const [copied, setCopied] = useState(false);
   const creatorFetched = useRef(false);
   const [version, setVersion] = useState(null); // 1 or 2
-  const [voterList, setVoterList] = useState(null); // { voters, tree, matches } | { error }
+  const [voterList, setVoterList] = useState(null); // { voters, tree, matches } | { loading } | { error }
+  const [listAttempt, setListAttempt] = useState(0);
 
   // Work out once whether this is a V2 poll and, if it has a voter list, load it.
   useEffect(() => {
@@ -41,7 +42,7 @@ export default function PollView({ address, wallet }) {
     return () => {
       cancelled = true;
     };
-  }, [address]);
+  }, [address, listAttempt]);
 
   const load = useCallback(async () => {
     try {
@@ -155,7 +156,12 @@ export default function PollView({ address, wallet }) {
           {voterList.loading
             ? "Loading the voter list…"
             : voterList.error
-            ? "This poll has a voter list, but it couldn't be loaded. Please refresh and try again."
+            ? <>
+                This poll has a voter list, but it couldn&apos;t be loaded from the network.{" "}
+                <button className="link-btn" onClick={() => setListAttempt((n) => n + 1)}>
+                  Try again
+                </button>
+              </>
             : !voterList.matches
               ? "The published voter list doesn't match the one this poll enforces, so voting here isn't possible."
               : !account
