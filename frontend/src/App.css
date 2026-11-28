@@ -648,3 +648,8 @@ a.btn-secondary {
     align-items: flex-start;
   }
 }
+
+a.btn-connect {
+  display: inline-block;
+  text-decoration: none;
+}

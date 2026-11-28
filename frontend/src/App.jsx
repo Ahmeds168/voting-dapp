@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { isAddress } from "ethers";
 import { useWallet } from "./useWallet";
-import { shortAddr } from "./lib";
+import { shortAddr, isMobileBrowser, metamaskAppLink } from "./lib";
 import Link from "./Link";
 import { FACTORY_ADDRESS as V1_FACTORY, FACTORY_V2_ADDRESS, NETWORK_NAME, EXPLORER_URL } from "./contract-config";
 
@@ -63,6 +63,10 @@ export default function App() {
                   {wrongNetwork ? "Wrong network" : NETWORK_NAME}
                 </span>
               </>
+            ) : !wallet.hasWallet && isMobileBrowser() ? (
+              <a className="btn-connect" href={metamaskAppLink()}>
+                Open in MetaMask
+              </a>
             ) : (
               <button className="btn-connect" onClick={connect}>
                 Connect Wallet

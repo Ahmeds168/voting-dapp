@@ -147,6 +147,18 @@ export function friendlyError(err) {
   return err?.reason || err?.shortMessage || "Transaction failed.";
 }
 
+// ---- Mobile wallets ----
+// Phone browsers have no injected wallet; MetaMask's universal link opens
+// the same page inside the MetaMask app's built-in browser instead.
+export function isMobileBrowser() {
+  return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+export function metamaskAppLink() {
+  const { host, pathname, search } = window.location;
+  return `https://metamask.app.link/dapp/${host}${pathname}${search}`;
+}
+
 // ---- Path routing (History API) ----
 export function navigate(path, { replace = false } = {}) {
   if (replace) window.history.replaceState(null, "", path);

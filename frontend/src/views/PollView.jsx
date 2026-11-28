@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { NETWORK_NAME } from "../contract-config";
 import Link from "../Link";
-import { pollContract, pollV2Contract, pollVersion, loadVoterList, proofForVoter, shortAddr, formatCountdown, friendlyError } from "../lib";
+import { isMobileBrowser, metamaskAppLink, pollContract, pollV2Contract, pollVersion, loadVoterList, proofForVoter, shortAddr, formatCountdown, friendlyError } from "../lib";
 
 export default function PollView({ address, wallet }) {
   const { account, hasWallet, wrongNetwork, connect, switchNetwork, getSigner } = wallet;
@@ -204,7 +204,14 @@ export default function PollView({ address, wallet }) {
       </ul>
 
       {canPick &&
-        (!account ? (
+        (!account && !hasWallet && isMobileBrowser() ? (
+          <>
+            <a className="btn-cast btn-link" href={metamaskAppLink()}>
+              Open in MetaMask app to vote
+            </a>
+            <p className="hint">Opens this poll inside the MetaMask app, where you can connect and vote.</p>
+          </>
+        ) : !account ? (
           <button className="btn-cast" onClick={connect}>
             {hasWallet ? "Connect wallet to vote" : "Wallet needed to vote"}
           </button>

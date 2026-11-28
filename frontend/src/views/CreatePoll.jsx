@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { ZeroHash } from "ethers";
 import { FACTORY_ADDRESS, FACTORY_V2_ADDRESS, NETWORK_NAME, MAX_VOTERS } from "../contract-config";
-import { factoryContract, factoryV2Contract, byteLength, friendlyError, navigate, parseVoterList, buildVoterTree } from "../lib";
+import { isMobileBrowser, metamaskAppLink, factoryContract, factoryV2Contract, byteLength, friendlyError, navigate, parseVoterList, buildVoterTree } from "../lib";
 
 // These limits mirror the checks inside Poll.sol / PollV2.sol.
 const MAX_TITLE_BYTES = 200;
@@ -250,7 +250,11 @@ export default function CreatePoll({ wallet }) {
 
         {problem && (title || options.some(Boolean) || (restricted && voterText)) && <p className="hint hint-left">{problem}</p>}
 
-        {!account ? (
+        {!account && !hasWallet && isMobileBrowser() ? (
+          <a className="btn-cast btn-link" href={metamaskAppLink()}>
+            Open in MetaMask app to create
+          </a>
+        ) : !account ? (
           <button type="button" className="btn-cast" onClick={connect}>
             {hasWallet ? "Connect wallet to create" : "Wallet needed to create a poll"}
           </button>
