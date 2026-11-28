@@ -13,7 +13,7 @@
 // This file is loaded on demand (dynamic import), so visitors who never use
 // passkeys don't download viem.
 
-import { createPublicClient, http, concat, sha256, toBytes, toHex } from "viem";
+import { createPublicClient, http, concat, sha256, toBytes, toHex, encodeAbiParameters, stringToHex } from "viem";
 import { sepolia } from "viem/chains";
 import {
   createWebAuthnCredential,
@@ -108,9 +108,54 @@ export async function restorePasskey() {
 
 // ---- Smart wallet ----
 
+// viem's placeholder passkey signature uses a short origin
+// ("https://sign.coinbase.com"). The real signature contains this site's
+// origin, so it's bigger and the gas estimate came out too low. Use a
+// placeholder with the same shape and size as a real signature from here.
+function realisticStubSignature() {
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://onchain-voting-dapp.vercel.app";
+  const clientDataJSON = JSON.stringify({
+    type: "webauthn.get",
+    challenge: "A".repeat(43),
+    origin,
+    crossOrigin: false,
+  });
+  const webauthn = encodeAbiParameters(
+    [
+      {
+        type: "tuple",
+        components: [
+          { name: "authenticatorData", type: "bytes" },
+          { name: "clientDataJSON", type: "bytes" },
+          { name: "challengeIndex", type: "uint256" },
+          { name: "typeIndex", type: "uint256" },
+          { name: "r", type: "uint256" },
+          { name: "s", type: "uint256" },
+        ],
+      },
+    ],
+    [
+      {
+        authenticatorData: `0x${"49".repeat(32)}0500000000`,
+        clientDataJSON: stringToHex(clientDataJSON),
+        challengeIndex: 23n,
+        typeIndex: 1n,
+        r: BigInt(`0x${"7a".repeat(32)}`),
+        s: BigInt(`0x${"1b".repeat(31)}01`),
+      },
+    ]
+  );
+  return encodeAbiParameters(
+    [{ type: "tuple", components: [{ name: "ownerIndex", type: "uint8" }, { name: "signatureData", type: "bytes" }] }],
+    [{ ownerIndex: 0, signatureData: webauthn }]
+  );
+}
+
 async function smartAccount(credential) {
   const owner = toWebAuthnAccount({ credential: { id: credential.id, publicKey: credential.publicKey } });
-  return toCoinbaseSmartAccount({ client: client(), owners: [owner], version: "1.1" });
+  const account = await toCoinbaseSmartAccount({ client: client(), owners: [owner], version: "1.1" });
+  account.getStubSignature = async () => realisticStubSignature();
+  return account;
 }
 
 /** The voter's smart-wallet address for this passkey (works before deployment). */
@@ -155,12 +200,6 @@ async function gasPrice() {
   };
 }
 
-// Gas is estimated with a placeholder passkey signature, but a real one also
-// carries the site's origin inside clientDataJSON, so it's bigger. We add a
-// margin *before* asking the paymaster to sign: its signature covers the gas
-// fields, so changing them afterwards makes the paymaster reject the vote.
-const pad = (v, pct, extra) => (BigInt(v) * BigInt(100 + pct)) / 100n + BigInt(extra);
-
 /**
  * Cast a sponsored vote from the passkey's smart wallet.
  * @param {object} p
@@ -191,30 +230,31 @@ export async function voteWithPasskey({ credential, pollAddress, version, candid
   // first, deploying vote) can need more preVerificationGas than the bundler
   // estimates. The bundler says exactly how much ("required: N, got: M"), so
   // retry once or twice with that amount plus a margin.
-  // 1. Estimate (no fingerprint needed), 2. add margins, 3. send with those
-  // exact numbers so the paymaster signs what is actually submitted.
-  onStatus?.("Preparing your vote…");
-  const est = await bundler.prepareUserOperation({ calls: [call] });
-  const gas = {
-    callGasLimit: pad(est.callGasLimit, 20, 10_000),
-    verificationGasLimit: pad(est.verificationGasLimit, 30, 50_000),
-    preVerificationGas: pad(est.preVerificationGas, 40, 15_000),
-  };
-
-  // Newer Sepolia rules (EIP-8037 state gas for the wallet's first, deploying
-  // vote) can need more preVerificationGas still. The bundler says exactly how
-  // much ("required: N"), so retry with that amount plus a margin.
+  // Prepare (gas + Pimlico's signed sponsorship), sign that exact operation
+  // with the passkey, and send it unchanged: the paymaster's signature covers
+  // the gas fields, so nothing may change after it signs. If the bundler or
+  // paymaster asks for more preVerificationGas (Sepolia's EIP-8037 state gas
+  // for a wallet's first, deploying vote), prepare again with that amount.
+  const sender = createBundlerClient({ client: client(), transport: http(BUNDLER_URL) });
+  let preVerificationGas;
   let hash;
   for (let attempt = 0; ; attempt++) {
-    onStatus?.(attempt === 0 ? "Touch the fingerprint sensor to sign your vote…" : "Almost there: touch the sensor once more…");
     try {
-      hash = await bundler.sendUserOperation({ calls: [call], ...gas });
+      onStatus?.(attempt === 0 ? "Preparing your vote…" : "Adjusting the gas and preparing again…");
+      const prepared = await bundler.prepareUserOperation({
+        calls: [call],
+        ...(preVerificationGas ? { preVerificationGas } : {}),
+      });
+      onStatus?.(attempt === 0 ? "Touch the fingerprint sensor to sign your vote…" : "Touch the sensor once more…");
+      const signature = await account.signUserOperation(prepared);
+      const { account: _a, calls: _c, ...op } = prepared;
+      hash = await sender.sendUserOperation({ ...op, signature, entryPointAddress: account.entryPoint.address });
       break;
     } catch (err) {
       const text = `${err?.details || ""} ${err?.shortMessage || ""} ${err?.message || ""}`;
       const m = text.match(/preVerificationGas[\s\S]*?required:?\s*(\d+)/i);
       if (!m || attempt >= 2) throw err;
-      gas.preVerificationGas = (BigInt(m[1]) * 125n) / 100n + 10_000n;
+      preVerificationGas = (BigInt(m[1]) * 115n) / 100n + 5_000n;
     }
   }
 
