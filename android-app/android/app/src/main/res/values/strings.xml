@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">On-Chain Ballot</string>
+    <string name="title_activity_main">On-Chain Ballot</string>
+    <string name="package_name">com.ahmedalishah.onchainballot</string>
+    <string name="custom_url_scheme">com.ahmedalishah.onchainballot</string>
+</resources>

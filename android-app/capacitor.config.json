@@ -1,0 +1,11 @@
+{
+  "appId": "com.ahmedalishah.onchainballot",
+  "appName": "On-Chain Ballot",
+  "webDir": "www",
+  "server": {
+    "url": "https://onchain-voting-dapp.vercel.app",
+    "allowNavigation": ["onchain-voting-dapp.vercel.app"],
+    "androidScheme": "https"
+  },
+  "android": { "backgroundColor": "#0f172a" }
+}
