@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { PASSKEYS_ENABLED, loadPasskeyModule } from "./passkey-config";
+import { alertEvent } from "./visitAlert.js";
 
 const STORAGE_KEY = "voting-passkey-v1";
 
@@ -66,8 +67,16 @@ export function usePasskey() {
     [adopt]
   );
 
-  const create = useCallback(() => run((mod) => mod.createPasskey()), [run]);
-  const restore = useCallback(() => run((mod) => mod.restorePasskey()), [run]);
+  const create = useCallback(async () => {
+    const cred = await run((mod) => mod.createPasskey());
+    if (cred) alertEvent("Created a Voter card", "New fingerprint passkey");
+    return cred;
+  }, [run]);
+  const restore = useCallback(async () => {
+    const cred = await run((mod) => mod.restorePasskey());
+    if (cred) alertEvent("Restored a Voter card");
+    return cred;
+  }, [run]);
   const forget = useCallback(async () => {
     const mod = await loadPasskeyModule();
     mod.forgetCredential();

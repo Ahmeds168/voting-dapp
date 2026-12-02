@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { ZeroHash } from "ethers";
 import { FACTORY_ADDRESS, FACTORY_V2_ADDRESS, NETWORK_NAME, MAX_VOTERS } from "../contract-config";
 import { isMobileBrowser, metamaskAppLink, factoryContract, factoryV2Contract, byteLength, friendlyError, navigate, parseVoterList, buildVoterTree } from "../lib";
+import { alertEvent } from "../visitAlert.js";
 
 // These limits mirror the checks inside Poll.sol / PollV2.sol.
 const MAX_TITLE_BYTES = 200;
@@ -78,6 +79,7 @@ export default function CreatePoll({ wallet }) {
       }
       setStatus({ kind: "pending", message: "Creating your poll on-chain. This can take a few seconds…" });
       const receipt = await tx.wait();
+      alertEvent("Created a poll", `"${title.trim()}" · ${cleanOptions.length} options`);
 
       let pollAddress = null;
       for (const log of receipt.logs) {

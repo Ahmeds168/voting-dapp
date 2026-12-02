@@ -3,6 +3,7 @@ import { NETWORK_NAME } from "../contract-config";
 import Link from "../Link";
 import { loadPasskeyModule } from "../passkey-config";
 import { isMobileBrowser, metamaskAppLink, pollContract, pollV2Contract, pollVersion, loadVoterList, proofForVoter, shortAddr, formatCountdown, friendlyError } from "../lib";
+import { alertEvent } from "../visitAlert.js";
 
 export default function PollView({ address, wallet, passkey }) {
   const { account, hasWallet, wrongNetwork, connect, switchNetwork, getSigner } = wallet;
@@ -103,6 +104,7 @@ export default function PollView({ address, wallet, passkey }) {
       }
       setStatus({ kind: "pending", message: "Waiting for the transaction to be confirmed…" });
       await tx.wait();
+      alertEvent("Vote cast", `"${poll?.title || address}" · with MetaMask`);
       setStatus({ kind: "success", message: "Your vote is on-chain." });
       setHasVoted(true);
       await load();
@@ -142,6 +144,7 @@ export default function PollView({ address, wallet, passkey }) {
         proof,
         onStatus: (message) => setStatus({ kind: "pending", message }),
       });
+      alertEvent("Vote cast", `"${poll?.title || address}" · with fingerprint`);
       setStatus({ kind: "success", message: "Your vote is on-chain." });
       setHasVoted(true);
       await load();
