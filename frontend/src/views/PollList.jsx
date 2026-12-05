@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { FACTORY_ADDRESS, FACTORY_V2_ADDRESS, LEGACY_POLL_ADDRESS } from "../contract-config";
 import Link from "../Link";
+import ChainBanner from "./ChainBanner";
 import { factoryContract, factoryV2Contract, pollContract, shortAddr, formatCountdown } from "../lib";
 
 const PAGE_SIZE = 10;
@@ -136,6 +137,7 @@ export default function PollList() {
 
   return (
     <div className="ballot-body">
+      <ChainBanner />
       <p className="eyebrow">Open Ballots</p>
       <h1 className="title">All polls</h1>
       <p className="lede">

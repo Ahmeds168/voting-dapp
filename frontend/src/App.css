@@ -687,3 +687,218 @@ a.stub-link:visited {
   color: var(--ink-soft);
   text-align: center;
 }
+
+/* ---------- home page: how a vote goes on-chain ---------- */
+.chain-banner {
+  --bw: 150px; /* one block + its link */
+  margin: -32px -28px 26px;
+  padding: 0 0 14px;
+  background:
+    radial-gradient(circle, rgba(28, 37, 65, 0.09) 1px, transparent 1.2px) 0 0 / 14px 14px,
+    var(--paper-dark);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.cb-stage {
+  position: relative;
+  height: 172px;
+}
+.cb-track {
+  position: absolute;
+  inset: 0 auto 0 var(--pad, 12px);
+  transition: transform 0.8s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.cb-slot {
+  position: absolute;
+  top: 58px;
+  width: var(--bw);
+  display: flex;
+  align-items: center;
+}
+.cb-link {
+  position: absolute;
+  left: -26px;
+  top: 50%;
+  width: 26px;
+  height: 0;
+  border-top: 2px solid var(--ink-soft);
+}
+.cb-link::before,
+.cb-link::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--ink-soft);
+  border-radius: 50%;
+  background: var(--paper-dark);
+}
+.cb-link::before { left: 2px; }
+.cb-link::after { right: 2px; }
+
+.cb-block {
+  position: relative;
+  width: calc(var(--bw) - 26px);
+  height: 98px;
+  box-sizing: border-box;
+  padding: 9px 10px 8px;
+  background: var(--paper);
+  border: 1.5px dashed var(--brass);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--ink);
+  transition: border-color 0.4s, box-shadow 0.4s;
+}
+.cb-block.is-sealed {
+  border: 1.5px solid var(--ink);
+  box-shadow: 3px 3px 0 rgba(28, 37, 65, 0.14);
+}
+.cb-block-no {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.cb-votes {
+  display: flex;
+  gap: 4px;
+}
+.cb-vote {
+  width: 22px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  grid-auto-flow: column;
+  gap: 1px;
+  font-size: 10px;
+  color: var(--paper);
+  background: var(--ink);
+  animation: cb-drop 0.35s ease-out;
+}
+.cb-vote small {
+  font-size: 8px;
+  opacity: 0.75;
+}
+.cb-vote--empty {
+  background: transparent;
+  border: 1px dashed var(--line);
+  animation: none;
+}
+.cb-hash {
+  font-size: 10px;
+  color: var(--ink-soft);
+}
+.cb-block:not(.is-sealed) .cb-hash {
+  color: var(--brass);
+  font-style: italic;
+}
+.cb-prev {
+  font-size: 9px;
+  color: var(--ink-soft);
+  opacity: 0.75;
+}
+.cb-seal {
+  position: absolute;
+  top: -11px;
+  right: -9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--paper);
+  background: radial-gradient(circle at 35% 35%, var(--seal-soft), var(--seal) 70%);
+  box-shadow: 0 0 0 2px rgba(158, 42, 43, 0.25);
+}
+.cb-block.just-sealed .cb-seal {
+  animation: cb-stamp 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.cb-block.just-sealed .cb-hash {
+  animation: cb-type 0.6s steps(11, end);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.cb-ballot {
+  position: absolute;
+  left: calc(var(--pad, 12px) - 8px);
+  top: 6px;
+  width: 104px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  background: #fbf8f0;
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 14px -6px rgba(28, 37, 65, 0.35);
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: cb-fly 1.5s cubic-bezier(0.45, 0, 0.25, 1) forwards;
+}
+.cb-ballot-head {
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  color: var(--seal);
+  font-weight: 600;
+}
+.cb-ballot-choice {
+  font-size: 11px;
+  font-weight: 600;
+}
+.cb-box {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--ink);
+  font-size: 9px;
+  line-height: 1;
+}
+.cb-ballot-voter {
+  font-size: 9px;
+  color: var(--ink-soft);
+}
+
+.cb-caption {
+  margin: 0 28px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+@keyframes cb-fly {
+  0% { transform: translate(-20px, -10px) rotate(-8deg); opacity: 0; }
+  15% { transform: translate(0, 0) rotate(-4deg); opacity: 1; }
+  45% { transform: translate(calc(var(--bw) * var(--open-slot) * 0.45), -2px) rotate(3deg); opacity: 1; }
+  100% {
+    transform: translate(calc(var(--bw) * var(--open-slot) + 10px), 74px) rotate(0deg) scale(0.35);
+    opacity: 0;
+  }
+}
+@keyframes cb-drop {
+  from { transform: translateY(-8px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes cb-stamp {
+  0% { transform: scale(2.4) rotate(-25deg); opacity: 0; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+@keyframes cb-type {
+  from { max-width: 0; }
+  to { max-width: 100%; }
+}
+
+@media (max-width: 480px) {
+  .chain-banner {
+    --bw: 138px;
+    margin: -24px -18px 22px;
+  }
+  .cb-caption {
+    margin: 0 18px;
+  }
+}
